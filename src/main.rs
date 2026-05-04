@@ -24,10 +24,10 @@ mod style;
 use app::EGUI;
 
 pub fn main() -> iced::Result {
-    iced::application(EGUI::title, EGUI::update, EGUI::view)
+    iced::application(EGUI::new, EGUI::update, EGUI::view)
+        .title(EGUI::title)
         .subscription(EGUI::subscription)
         .theme(EGUI::theme)
-        .font(iced_fonts::REQUIRED_FONT_BYTES)
         .font(iced_fonts::NERD_FONT_BYTES)
         .window_size((1024.0, 768.0))
         .run()

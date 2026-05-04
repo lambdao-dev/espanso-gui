@@ -24,17 +24,17 @@ use crate::{
 use dirs::config_dir;
 use home;
 use iced::{
-    alignment,
+    alignment, event,
     keyboard::{self, key},
     widget::{
-        self, button, center, column, container, horizontal_space, mouse_area, opaque, pick_list,
-        row, scrollable, stack, text, text_editor, text_input, toggler, tooltip, Button, Column,
-        Container, Scrollable, Space, Theme, Tooltip,
+        self, button, center, column, container, mouse_area, opaque, pick_list, row, scrollable,
+        stack, text, text_editor, text_input, toggler, tooltip, Button, Column, Container,
+        Scrollable, Space, Theme, Tooltip,
     },
     Alignment, Color, Element, Length, Padding, Renderer, Subscription, Task,
 };
 use iced_aw::{number_input, Card};
-use iced_fonts::{nerd::icon_to_char, Nerd, NERD_FONT};
+use iced_fonts::NERD_FONT;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use rfd::FileDialog;
@@ -45,7 +45,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
-static SCROLLABLE_ID: Lazy<scrollable::Id> = Lazy::new(scrollable::Id::unique);
+static SCROLLABLE_ID: Lazy<widget::Id> = Lazy::new(widget::Id::unique);
 
 pub struct EGUI {
     espanso_loc: String,
@@ -204,13 +204,18 @@ impl EGUI {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        keyboard::on_key_press(|key, modifiers| {
-            let keyboard::Key::Named(key) = key else {
+        event::listen_with(|event, _status, _window| {
+            let event::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(key),
+                modifiers,
+                ..
+            }) = event
+            else {
                 return None;
             };
 
-            match (key, modifiers) {
-                (key::Named::Tab, _) => Some(Message::TabPressed {
+            match key {
+                key::Named::Tab => Some(Message::TabPressed {
                     shift: modifiers.shift(),
                 }),
                 _ => None,
@@ -256,7 +261,10 @@ impl EGUI {
             }
             Message::AddPairPressed => {
                 self.edited_file.matches.push(YamlPairs::default());
-                return scrollable::snap_to(SCROLLABLE_ID.clone(), scrollable::RelativeOffset::END);
+                return widget::operation::snap_to(
+                    SCROLLABLE_ID.clone(),
+                    scrollable::RelativeOffset::END,
+                );
             }
             Message::EspansoDirInputChanged(value) => {
                 self.espanso_loc = value;
@@ -587,9 +595,9 @@ impl EGUI {
             },
             Message::TabPressed { shift } => {
                 if shift {
-                    return widget::focus_previous();
+                    return widget::operation::focus_previous();
                 } else {
-                    return widget::focus_next();
+                    return widget::operation::focus_next();
                 }
             }
         }
@@ -597,7 +605,7 @@ impl EGUI {
         Task::none()
     }
 
-    pub fn view(&self) -> Element<Message> {
+    pub fn view(&self) -> Element<'_, Message> {
         let unsaved_changes = self.edited_file.matches != self.original_file.matches;
         let word_separators_changed = self.temp_word_separators.to_owned()
             != if self.edited_config.word_separators.is_some() {
@@ -663,11 +671,11 @@ impl EGUI {
             column![
                 row![
                     text("Location").size(20),
-                    Space::new(10, 0),
+                    Space::new().width(10).height(0),
                     text_input("", &self.espanso_loc)
                         .on_input(Message::EspansoDirInputChanged)
                         .size(20),
-                    Space::new(10, 0),
+                    Space::new().width(10).height(0),
                     button("Browse").on_press(Message::BrowsePressed),
                 ]
                 .align_y(Alignment::Center),
@@ -684,9 +692,9 @@ impl EGUI {
                 bottom: 0.0,
                 left: 20.0,
             }),
-            Space::new(Length::Fill, Length::Fill),
+            Space::new().width(Length::Fill).height(Length::Fill),
             row![
-                Space::new(Length::Fill, 0),
+                Space::new().width(Length::Fill).height(0),
                 button("Save").on_press(Message::SettingsSavePressed)
             ],
         ]
@@ -710,7 +718,7 @@ impl EGUI {
                 row![
                     button("+ Add").on_press(Message::AddPairPressed),
                     text(format!("Items: {}", self.original_file.matches.len())),
-                    Space::new(Length::Fill, 0),
+                    Space::new().width(Length::Fill).height(0),
                     text_input(&self.file_name_change, &self.file_name_change)
                         .on_input(Message::FileNameChangeInputChanged)
                         .on_submit(Message::FileNameChangeSubmit),
@@ -719,8 +727,8 @@ impl EGUI {
                     } else {
                         ""
                     }),
-                    Space::new(Length::Fill, 0),
-                    button(text(icon_to_char(Nerd::TrashOne)).font(NERD_FONT))
+                    Space::new().width(Length::Fill).height(0),
+                    button(text("\u{f014}").font(NERD_FONT))
                         .on_press(Message::DeleteFilePressed)
                         .style(button::danger),
                     button("Reset").on_press_maybe(
@@ -744,7 +752,7 @@ impl EGUI {
                 all_trigger_replace_rows = all_trigger_replace_rows.push(
                     Container::new(
                         row![
-                            button(text(icon_to_char(Nerd::TrashOne)).font(NERD_FONT))
+                            button(text("\u{f014}").font(NERD_FONT))
                                 .on_press(Message::DeleteRowPressed(i))
                                 .style(button::text),
                             column![
@@ -784,7 +792,7 @@ impl EGUI {
             if self.edited_file.matches.len() > 2 {
                 all_trigger_replace_rows = all_trigger_replace_rows.push(
                     row![
-                        Space::new(Length::Fill, 0),
+                        Space::new().width(Length::Fill).height(0),
                         button("+ Add").on_press(Message::AddPairPressed),
                         button("Save").on_press_maybe(
                             match self.original_file.matches == self.edited_file.matches {
@@ -849,17 +857,30 @@ impl EGUI {
         } else {
             "us".to_string()
         };
+        let inject_delay = self.edited_config.inject_delay.unwrap_or(0);
+        let key_delay = self.edited_config.key_delay.unwrap_or(0);
+        let clipboard_threshold = self.edited_config.clipboard_threshold.unwrap_or(100);
+        let pre_paste_delay = self.edited_config.pre_paste_delay.unwrap_or(300);
+        let paste_shortcut_event_delay =
+            self.edited_config.paste_shortcut_event_delay.unwrap_or(10);
+        let restore_clipboard_delay = self.edited_config.restore_clipboard_delay.unwrap_or(300);
+        let evdev_modifier_delay = self.edited_config.evdev_modifier_delay.unwrap_or(10);
+        let backspace_limit = self.edited_config.backspace_limit.unwrap_or(5);
+        let win32_keyboard_layout_cache_interval = self
+            .edited_config
+            .win32_keyboard_layout_cache_interval
+            .unwrap_or(2000);
 
         let all_config_rows = column!(
             row![
                 Tooltip::new(
-                    button(text(icon_to_char(Nerd::TrashOne)).font(NERD_FONT))
+                    button(text("\u{f014}").font(NERD_FONT))
                         .on_press(Message::ResetConfigPressed)
                         .style(button::danger),
                     "Reset all to defaults",
                     tooltip::Position::Bottom,
                 ),
-                Space::new(Length::Fill, 0),
+                Space::new().width(Length::Fill).height(0),
                 text("For information on each of these values, please vist"),
                 button("espanso.org")
                     .on_press(Message::LaunchURL(
@@ -867,9 +888,9 @@ impl EGUI {
                             .to_string()
                     ))
                     .style(button::secondary),
-                Space::new(Length::Fill, 0),
+                Space::new().width(Length::Fill).height(0),
                 Tooltip::new(
-                    button(text(icon_to_char(Nerd::RotateLeft)).font(NERD_FONT))
+                    button(text("\u{f0465}").font(NERD_FONT))
                         .on_press_maybe(
                             match self.original_config == self.edited_config
                                 && !word_separators_changed
@@ -963,42 +984,21 @@ impl EGUI {
             .align_y(Alignment::Center),
             row![
                 text("Inject delay").size(20).width(300),
-                number_input(
-                    if self.edited_config.inject_delay.is_some() {
-                        self.edited_config.inject_delay.unwrap()
-                    } else {
-                        0
-                    },
-                    0..1000,
-                    Message::InjectDelayInput
-                )
-                .width(Length::Shrink)
+                number_input(&inject_delay, 0..1000, Message::InjectDelayInput)
+                    .width(Length::Shrink)
             ]
             .spacing(10)
             .align_y(Alignment::Center),
             row![
                 text("Key delay").size(20).width(300),
-                number_input(
-                    if self.edited_config.key_delay.is_some() {
-                        self.edited_config.key_delay.unwrap()
-                    } else {
-                        0
-                    },
-                    0..1000,
-                    Message::KeyDelayInput
-                )
-                .width(Length::Shrink)
+                number_input(&key_delay, 0..1000, Message::KeyDelayInput).width(Length::Shrink)
             ]
             .spacing(10)
             .align_y(Alignment::Center),
             row![
                 text("Clipboard threshold").size(20).width(300),
                 number_input(
-                    if self.edited_config.clipboard_threshold.is_some() {
-                        self.edited_config.clipboard_threshold.unwrap()
-                    } else {
-                        100
-                    },
+                    &clipboard_threshold,
                     0..1000,
                     Message::ClipboardThresholdInput
                 )
@@ -1039,16 +1039,8 @@ impl EGUI {
             .align_y(Alignment::Center),
             row![
                 text("Pre-paste delay").size(20).width(300),
-                number_input(
-                    if self.edited_config.pre_paste_delay.is_some() {
-                        self.edited_config.pre_paste_delay.unwrap()
-                    } else {
-                        300
-                    },
-                    0..1000,
-                    Message::PrePasteDelayInput
-                )
-                .width(Length::Shrink)
+                number_input(&pre_paste_delay, 0..1000, Message::PrePasteDelayInput)
+                    .width(Length::Shrink)
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -1067,11 +1059,7 @@ impl EGUI {
             row![
                 text("Paste shortcut event delay").size(20).width(300),
                 number_input(
-                    if self.edited_config.paste_shortcut_event_delay.is_some() {
-                        self.edited_config.paste_shortcut_event_delay.unwrap()
-                    } else {
-                        10
-                    },
+                    &paste_shortcut_event_delay,
                     0..1000,
                     Message::PasteShortcutEventDelayInput
                 )
@@ -1106,11 +1094,7 @@ impl EGUI {
             row![
                 text("Restore clipboard delay").size(20).width(300),
                 number_input(
-                    if self.edited_config.restore_clipboard_delay.is_some() {
-                        self.edited_config.restore_clipboard_delay.unwrap()
-                    } else {
-                        300
-                    },
+                    &restore_clipboard_delay,
                     0..1000,
                     Message::RestoreClipboardDelayInput
                 )
@@ -1121,11 +1105,7 @@ impl EGUI {
             row![
                 text("EVDEV modifier delay").size(20).width(300),
                 number_input(
-                    if self.edited_config.evdev_modifier_delay.is_some() {
-                        self.edited_config.evdev_modifier_delay.unwrap()
-                    } else {
-                        10
-                    },
+                    &evdev_modifier_delay,
                     0..1000,
                     Message::EvdevModifierDelayInput
                 )
@@ -1146,16 +1126,8 @@ impl EGUI {
             .align_y(Alignment::Center),
             row![
                 text("Backspace limit").size(20).width(300),
-                number_input(
-                    if self.edited_config.backspace_limit.is_some() {
-                        self.edited_config.backspace_limit.unwrap()
-                    } else {
-                        5
-                    },
-                    0..100,
-                    Message::BackspaceLimitInput
-                )
-                .width(Length::Shrink)
+                number_input(&backspace_limit, 0..100, Message::BackspaceLimitInput)
+                    .width(Length::Shrink)
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -1249,17 +1221,7 @@ impl EGUI {
                     .size(20)
                     .width(300),
                 number_input(
-                    if self
-                        .edited_config
-                        .win32_keyboard_layout_cache_interval
-                        .is_some()
-                    {
-                        self.edited_config
-                            .win32_keyboard_layout_cache_interval
-                            .unwrap()
-                    } else {
-                        2000
-                    },
+                    &win32_keyboard_layout_cache_interval,
                     0..10000,
                     Message::KeyboardLayoutCacheIntervalInput
                 )
@@ -1295,7 +1257,7 @@ impl EGUI {
                                     left: 20.0,
                                 }),
                     column![
-                        Space::new(Length::Fill, 0),
+                        Space::new().width(Length::Fill).height(0),
                         row![
                             button("espanso")
                                 .on_press(Message::LaunchURL("https://espanso.org".to_string()))
@@ -1591,20 +1553,23 @@ where
         base.into(),
         opaque(
             mouse_area(
-                center(opaque(row![horizontal_space(), alert, horizontal_space()])).style(
-                    |_theme| {
-                        container::Style {
-                            background: Some(
-                                Color {
-                                    a: 0.8,
-                                    ..Color::BLACK
-                                }
-                                .into(),
-                            ),
-                            ..container::Style::default()
-                        }
+                center(opaque(row![
+                    Space::new().width(Length::Fill),
+                    alert,
+                    Space::new().width(Length::Fill)
+                ]))
+                .style(|_theme| {
+                    container::Style {
+                        background: Some(
+                            Color {
+                                a: 0.8,
+                                ..Color::BLACK
+                            }
+                            .into(),
+                        ),
+                        ..container::Style::default()
                     }
-                )
+                })
             )
             .on_press(on_blur)
         )
